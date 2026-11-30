@@ -81,6 +81,42 @@ class TestPagination:
                     assert len(df) == 1
                     assert df.iloc[0]["Id"] == "cached_1"
 
+    def test_pagination_cache_keeps_id_original_query(self):
+        """Regression test (#159): a cache hit must keep the id_original_query column."""
+        cached_data = [{"Id": "cached_1", "Name": "cached_name_1"}]
+
+        with patch("os.path.exists", return_value=True):
+            with patch("builtins.open", MagicMock()):
+                with patch("json.load", return_value={"value": cached_data}):
+                    cpt = defaultdict(int)
+                    cpt, df = qr.fetch_one_url_with_pagination(
+                        "http://test.url?$top=1000",
+                        cpt,
+                        "test_index",
+                        cache_dir="/tmp/cache",
+                    )
+                    assert "id_original_query" in df.columns
+                    assert (df["id_original_query"] == "test_index").all()
+
+    def test_sequential_fetch_cache_hit_no_assertion_error(self):
+        """Regression test (#159): sequential fetch answered from cache must not raise."""
+        cached_data = [{"Id": "cached_1", "Name": "cached_name_1"}]
+
+        with patch("os.path.exists", return_value=True):
+            with patch("builtins.open", MagicMock()):
+                with patch("json.load", return_value={"value": cached_data}):
+                    cpt = defaultdict(int)
+                    urls_plus_headers = {
+                        "urls": [("test_index", "http://test.url?$top=1000")],
+                        "headers": None,
+                    }
+                    df, cpt = qr.fetch_data_from_urls_sequential(
+                        urls_plus_headers, cache_dir="/tmp/cache", cpt=cpt, top=1000
+                    )
+                    assert len(df) == 1
+                    assert "id_original_query" in df.columns
+                    assert (df["id_original_query"] == "test_index").all()
+
     def test_pagination_custom_top(self):
         """Test avec un nombre de produits par page personnalisé."""
         # Simuler 3 pages avec top=100
