@@ -1111,6 +1111,8 @@ def fetch_one_url_with_pagination(
                     cpt["product_proposed_by_CDS"] = len(df)
                     # Important: ajouter au compteur de pages même pour le cache
                     cpt["pages_fetched"] = cpt.get("pages_fetched", 0) + 1
+                    # Same as fetch_one_url(): keep track of the original query
+                    df["id_original_query"] = index
                     return cpt, df
 
     all_data = []
