@@ -31,6 +31,22 @@ from collections import defaultdict
 
 logger = logging.getLogger(__name__)
 
+# S3 error codes meaning that the credentials of the account are refused
+S3_AUTH_ERROR_CODES = {
+    "InvalidAccessKeyId",
+    "SignatureDoesNotMatch",
+    "AccessDenied",
+    "InvalidToken",
+    "ExpiredToken",
+    "Forbidden",
+    "401",
+    "403",
+}
+# download statuses that point at the account (credentials / S3 endpoint).
+# Other errors (NotFound: product absent from the bucket, MoveError: local disk)
+# say nothing about the account and must not lead to blacklist it.
+ACCOUNT_ERROR_STATUSES = ("AuthError", "S3Error")
+
 
 def cds_s3_download_one_product(
     s3_path,
@@ -151,7 +167,13 @@ def cds_s3_download_one_product(
         elapsed_time = time.time() - t0
     except (BotoCoreError, ClientError) as e:
         logger.error("S3 error while downloading %s: %s", output_filepath, e)
-        status_meaning = "S3Error"
+        error_code = ""
+        if isinstance(e, ClientError):
+            error_code = str(e.response.get("Error", {}).get("Code", ""))
+        if error_code in S3_AUTH_ERROR_CODES:
+            status_meaning = "AuthError"
+        else:
+            status_meaning = "S3Error"
         elapsed_time = time.time() - t0
         logger.debug("%s", traceback.format_exc())
         if os.path.exists(output_filepath_tmp):
@@ -505,10 +527,22 @@ def process_completed_futures(
             time_window.append(elapsed_time)
             all_total_mb.append(total_mb)
             cpt["successful_download"] += 1
+            # the account works: only consecutive account errors lead to blacklist
+            errors_per_account[login_used] = 0
         else:
             df2.loc[(df2["safe"] == safename_base), "status"] = -1
-            errors_per_account[login_used] += 1
-            logger.info("error found for %s meaning %s", login_used, status_meaning)
+            if status_meaning in ACCOUNT_ERROR_STATUSES:
+                errors_per_account[login_used] += 1
+                logger.info(
+                    "account error for %s meaning %s", login_used, status_meaning
+                )
+            else:
+                logger.info(
+                    "product error for %s meaning %s (account %s not blamed)",
+                    safename_base,
+                    status_meaning,
+                    login_used,
+                )
             # df2["status"][df2["safe"] == safename_base] = -1 # download in error
         # if retries[safename_base] > MAX_RETRIES:
         # df2.loc[(df2["safe"] == safename_base),"status"] = -1
@@ -520,7 +554,10 @@ def process_completed_futures(
         #     # handle error
         #     print("Download failed:", e)
     for acco in errors_per_account:
-        if errors_per_account[acco] >= MAX_SESSION_PER_ACCOUNT:
+        if (
+            errors_per_account[acco] >= MAX_SESSION_PER_ACCOUNT
+            and acco not in blacklist
+        ):
             blacklist.append(acco)
             logger.info("%s black listed for next loops", acco)
     return (
@@ -653,6 +690,8 @@ def download_list_product_multithread_v4(
     logger.info("%s", cpt)
     while_loop = 0
     blacklist = []
+    # consecutive account errors (AuthError, S3Error) per login, reset on success
+    errors_per_account = defaultdict(int)
     running_futures = set()
     future_to_info = {}
     max_parallel_download = 0
@@ -669,6 +708,19 @@ def download_list_product_multithread_v4(
 
             while_loop += 1
             subset_to_treat = df2[df2["status"] == 0]
+            if len(subset_to_treat) > 0 and all(
+                login in blacklist for login in active_s3_sessions_status
+            ):
+                # no account left: stop instead of waiting forever for a free session
+                logger.error(
+                    "all accounts of group %s are black listed, %i products not downloaded",
+                    account_group,
+                    len(subset_to_treat),
+                )
+                df2.loc[df2["status"] == 0, "status"] = -1
+                cpt["status_NoAccountAvailable"] += len(subset_to_treat)
+                pbar.update(len(subset_to_treat))
+                subset_to_treat = df2[df2["status"] == 0]
             # pbar.set_description(
             #     f"loop={while_loop} | OK={cpt['successful_download']} | ERR={sum(v for k,v in cpt.items() if k.startswith('status_') and k != 'status_OK' and k != 'status_Downloaded')} | todo={len(subset_to_treat)} | //={len(running_futures)}"
             # )
@@ -708,7 +760,6 @@ def download_list_product_multithread_v4(
                     logger.debug("no session available wait a bit")
                     time.sleep(5)
                     continue
-                errors_per_account = defaultdict(int)
 
                 # currently_downloading = set(
                 #     info["safename"] for info in future_to_info.values()

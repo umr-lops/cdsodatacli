@@ -190,6 +190,23 @@ countProductsLocally --listing products.csv --directory ./downloads
 
 ---
 
+### 7. `check-cdse-logins` - Find obsolete CDSE accounts
+
+Check one by one the accounts of a configuration file: password (access token
+from the CDSE identity server) and S3 keys (listing of one object of the bucket).
+Each check gives `OK`, `INVALID` (credentials refused), `ERROR` (not testable:
+network, rate limit...) or `MISSING`. Secrets are never printed; the exit code
+is 1 if any account is `INVALID` or `ERROR`.
+
+**Examples:**
+
+```bash
+check-cdse-logins --config-file localconfig.yml
+check-cdse-logins --config-file localconfig.yml --group groupS1Cyclones --skip-password
+```
+
+---
+
 ## Configuration
 
 Create a configuration file `localconfig.yml` in your working directory or in the package location:

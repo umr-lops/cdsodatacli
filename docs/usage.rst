@@ -16,6 +16,7 @@ The package provides several CLI tools:
 4. **get-odata-ids** - Get OData IDs from SAFE names
 5. **downloadMultiThreadMultiUserS3** - Multi-threaded S3 download
 6. **countProductsLocally** - Count local products
+7. **check-cdse-logins** - Find obsolete CDSE accounts in a configuration file
 
 ---
 
@@ -213,6 +214,32 @@ Count products present in a local directory vs expected from a listing.
 .. code-block:: bash
 
     countProductsLocally --listing products.csv --directory ./downloads
+
+
+---
+
+7. check-cdse-logins - Find obsolete CDSE accounts
+==================================================
+
+Check one by one the accounts of a configuration file: password (access token
+from the CDSE identity server) and S3 keys (listing of one object of the bucket).
+Each check gives ``OK``, ``INVALID`` (credentials refused), ``ERROR`` (not
+testable: network, rate limit...) or ``MISSING``. Secrets are never printed; the
+exit code is 1 if any account is ``INVALID`` or ``ERROR``.
+
+**Examples:**
+
+.. code-block:: bash
+
+    check-cdse-logins --config-file localconfig.yml
+    check-cdse-logins --config-file localconfig.yml --group groupS1Cyclones --skip-password
+
+**Options:**
+
+- ``--config-file``: cdsodatacli configuration file
+- ``--group``: account group to check (repeatable, default: all groups)
+- ``--skip-password`` / ``--skip-s3``: skip one of the two checks
+- ``--pause``: seconds between two accounts (default: 1)
 
 
 ---

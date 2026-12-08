@@ -540,7 +540,7 @@ class TestCdsS3DownloadOneProductWithCredentials:
 
         with patch("cdsodatacli.download.boto3.resource") as mock_boto3:
             mock_boto3.side_effect = ClientError(
-                {"Error": {"Code": "403", "Message": "Forbidden"}}, "Bucket"
+                {"Error": {"Code": "InternalError", "Message": "oops"}}, "Bucket"
             )
 
             _, _, _, status, _ = cds_s3_download_one_product(
@@ -548,6 +548,24 @@ class TestCdsS3DownloadOneProductWithCredentials:
             )
 
             assert status == "S3Error"
+
+    @pytest.mark.parametrize("code", ["403", "InvalidAccessKeyId", "AccessDenied"])
+    def test_autherror_on_refused_credentials(self, tmp_path, code):
+        output = str(tmp_path / f"{FAKE_SAFENAME}.zip")
+        conf = {**FAKE_CONF, "pre_spool": str(tmp_path)}
+
+        with patch("cdsodatacli.download.boto3.resource") as mock_boto3:
+            mock_bucket = MagicMock()
+            mock_bucket.objects.filter.side_effect = ClientError(
+                {"Error": {"Code": code, "Message": "refused"}}, "ListObjects"
+            )
+            mock_boto3.return_value.Bucket.return_value = mock_bucket
+
+            _, _, _, status, _ = cds_s3_download_one_product(
+                FAKE_S3_PATH, FAKE_S3_CREDENTIALS, output, conf
+            )
+
+            assert status == "AuthError"
 
     def test_cleans_up_tmp_on_error(self, tmp_path):
         output = str(tmp_path / f"{FAKE_SAFENAME}.zip")
