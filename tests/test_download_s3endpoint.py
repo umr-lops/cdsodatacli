@@ -528,11 +528,70 @@ class TestCdsS3DownloadOneProductWithCredentials:
             mock_bucket.objects.filter.return_value = []
             mock_boto3.return_value.Bucket.return_value = mock_bucket
 
-            _, _, _, status, _ = cds_s3_download_one_product(
-                FAKE_S3_PATH, FAKE_S3_CREDENTIALS, output, conf
-            )
+            with patch(
+                "cdsodatacli.download.query_s3_path_odata", return_value=None
+            ) as mock_odata:
+                _, _, _, status, _ = cds_s3_download_one_product(
+                    FAKE_S3_PATH, FAKE_S3_CREDENTIALS, output, conf
+                )
 
             assert status == "NotFound"
+            mock_odata.assert_called_once_with(os.path.basename(FAKE_S3_PATH))
+
+    def test_odata_fallback_when_guessed_prefix_is_empty(self, tmp_path):
+        """Issue #162: wrong guessed layout, OData gives the real S3Path."""
+        output = str(tmp_path / FAKE_SAFENAME)
+        conf = {**FAKE_CONF, "pre_spool": str(tmp_path)}
+        real_path = FAKE_S3_PATH.replace("/SAR/GRD/", "/SAR/IW_GRDH_1S/")
+        objects = [
+            make_s3_object(f"{real_path}/manifest.safe", size=1_000),
+            make_s3_object(f"{real_path}/measurement/data.tiff", size=50_000_000),
+        ]
+
+        def fake_filter(Prefix):
+            return objects if Prefix == real_path else []
+
+        with patch("cdsodatacli.download.boto3.resource") as mock_boto3:
+            mock_bucket = MagicMock()
+            mock_bucket.objects.filter.side_effect = fake_filter
+            mock_bucket.download_file = MagicMock()
+            mock_boto3.return_value.Bucket.return_value = mock_bucket
+
+            with (
+                patch(
+                    "cdsodatacli.download.query_s3_path_odata", return_value=real_path
+                ),
+                patch("os.makedirs"),
+            ):
+                _, _, _, status, _ = cds_s3_download_one_product(
+                    FAKE_S3_PATH, FAKE_S3_CREDENTIALS, output, conf
+                )
+
+        assert status == "Downloaded"
+        assert mock_bucket.download_file.call_count == 2
+        targets = [c.args[1] for c in mock_bucket.download_file.call_args_list]
+        assert os.path.join(output, "manifest.safe") in targets
+
+    def test_odata_fallback_can_be_disabled(self, tmp_path):
+        output = str(tmp_path / FAKE_SAFENAME)
+        conf = {
+            **FAKE_CONF,
+            "pre_spool": str(tmp_path),
+            "s3_path_odata_fallback": False,
+        }
+
+        with patch("cdsodatacli.download.boto3.resource") as mock_boto3:
+            mock_bucket = MagicMock()
+            mock_bucket.objects.filter.return_value = []
+            mock_boto3.return_value.Bucket.return_value = mock_bucket
+
+            with patch("cdsodatacli.download.query_s3_path_odata") as mock_odata:
+                _, _, _, status, _ = cds_s3_download_one_product(
+                    FAKE_S3_PATH, FAKE_S3_CREDENTIALS, output, conf
+                )
+
+        assert status == "NotFound"
+        mock_odata.assert_not_called()
 
     def test_s3error_on_boto_exception(self, tmp_path):
         output = str(tmp_path / f"{FAKE_SAFENAME}.zip")

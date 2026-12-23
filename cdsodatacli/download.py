@@ -26,7 +26,7 @@ from cdsodatacli.utils import (
     check_safe_in_outputdir,
 )
 from cdsodatacli.product_parser import ExplodeSAFE
-from cdsodatacli.s3_path import guess_s3_path
+from cdsodatacli.s3_path import guess_s3_path, query_s3_path_odata
 from collections import defaultdict
 
 logger = logging.getLogger(__name__)
@@ -68,6 +68,9 @@ def cds_s3_download_one_product(
         - s3_path       (str): prefix inside the bucket, e.g.
                                "Sentinel-1/SAR/GRD/2022/05/03/S1A_IW_GRDH_1SDV_20220503T000000.SAFE"
         - s3_region     (str): 'default' CDSE requires "default"
+        - s3_path_odata_fallback (bool, optional, default True): when no object is
+          found under ``s3_path``, get the product S3Path from the OData catalogue
+          and retry with it (``s3_path`` may come from :func:`guess_s3_path`)
 
     Argument:
         s3_path (str): e.g. "Sentinel-1/SAR/GRD/2022/05/03/S1A_IW_GRDH_1SDV_20220503T000000.SAFE"
@@ -116,6 +119,17 @@ def cds_s3_download_one_product(
 
         # List all objects under the SAFE prefix
         objects = list(bucket.objects.filter(Prefix=s3_path))
+        if not objects and conf.get("s3_path_odata_fallback", True):
+            # the S3 prefix may be a wrong guess (guess_s3_path): ask OData for it
+            odata_s3_path = query_s3_path_odata(os.path.basename(s3_path.rstrip("/")))
+            if odata_s3_path and odata_s3_path != s3_path:
+                logger.info(
+                    "no S3 object under %s, retrying with OData S3Path %s",
+                    s3_path,
+                    odata_s3_path,
+                )
+                s3_path = odata_s3_path
+                objects = list(bucket.objects.filter(Prefix=s3_path))
         if not objects:
             raise FileNotFoundError(f"No S3 objects found under prefix: {s3_path}")
 
