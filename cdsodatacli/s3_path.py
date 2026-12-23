@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
 import datetime
+import logging
+
+import requests
+
+logger = logging.getLogger(__name__)
+
+ODATA_PRODUCTS_URL = "https://catalogue.dataspace.copernicus.eu/odata/v1/Products"
 
 
 def guess_s3_path(safebasename: str) -> str:
@@ -48,6 +55,43 @@ def guess_s3_path(safebasename: str) -> str:
 
     s3path_expected = f"{rad_path}{productype}/{year}/{month}/{day}/{safebasename}"
     return s3path_expected
+
+
+def query_s3_path_odata(safebasename, timeout=30, url=ODATA_PRODUCTS_URL):
+    """
+    Get the S3 path of a product from the CDSE OData catalogue (anonymous query).
+
+    Fallback for :func:`guess_s3_path`, whose date rule cannot be right for every
+    product: around 2023-02-20 the CDSE stores Sentinel-1 products in both
+    ``Sentinel-1/SAR/SLC/...`` and ``Sentinel-1/SAR/IW_SLC__1S/...`` layouts.
+
+    Arguments
+    ---------
+    safebasename: str, the basename of the SAFE product (with ``.SAFE``)
+    timeout: float, request timeout in seconds
+    url: str, OData ``Products`` endpoint
+
+    Returns
+    -------
+    s3path: str or None, prefix inside the ``eodata`` bucket (without the leading
+        ``/eodata/``), None if the product is unknown or the query failed.
+    """
+    params = {
+        "$filter": "Name eq '%s'" % safebasename.replace("'", "''"),
+        "$select": "Name,S3Path",
+    }
+    try:
+        response = requests.get(url, params=params, timeout=timeout)
+        response.raise_for_status()
+        values = response.json().get("value", [])
+    except (requests.RequestException, ValueError) as exc:
+        logger.warning("OData S3Path query failed for %s: %s", safebasename, exc)
+        return None
+    for value in values:
+        s3path = value.get("S3Path")
+        if s3path:
+            return s3path.removeprefix("/eodata/").lstrip("/")
+    return None
 
 
 if __name__ == "__main__":

@@ -5,7 +5,11 @@ Run with: pytest test_guess_s3_path.py -v
 """
 
 import pytest
-from cdsodatacli.s3_path import guess_s3_path  # adjust import path if needed
+from unittest.mock import MagicMock, patch
+
+import requests
+
+from cdsodatacli.s3_path import guess_s3_path, query_s3_path_odata
 
 
 # ---------------------------------------------------------------------------
@@ -245,3 +249,52 @@ class TestGuessS3PathInvariants:
             assert result.startswith("Sentinel-1/")
         elif safename.startswith("S2"):
             assert result.startswith("Sentinel-2/")
+
+
+# ---------------------------------------------------------------------------
+# query_s3_path_odata (fallback of guess_s3_path, issue #162)
+# ---------------------------------------------------------------------------
+
+SAFE_0221 = "S1A_IW_SLC__1SDV_20230221T060329_20230221T060357_047330_05AE4C_ACD8.SAFE"
+
+
+def _odata_response(values):
+    response = MagicMock()
+    response.json.return_value = {"value": values}
+    response.raise_for_status.return_value = None
+    return response
+
+
+class TestQueryS3PathOdata:
+    def test_returns_s3path_without_eodata_prefix(self):
+        values = [
+            {
+                "Name": SAFE_0221,
+                "S3Path": f"/eodata/Sentinel-1/SAR/SLC/2023/02/21/{SAFE_0221}",
+            }
+        ]
+        with patch(
+            "cdsodatacli.s3_path.requests.get", return_value=_odata_response(values)
+        ) as get:
+            assert (
+                query_s3_path_odata(SAFE_0221)
+                == f"Sentinel-1/SAR/SLC/2023/02/21/{SAFE_0221}"
+            )
+        assert get.call_args.kwargs["params"]["$filter"] == f"Name eq '{SAFE_0221}'"
+
+    def test_guess_differs_from_catalogue_for_this_product(self):
+        # the date rule gives the new layout, the CDSE stores it in the old one
+        assert guess_s3_path(SAFE_0221).startswith("Sentinel-1/SAR/IW_SLC__1S/")
+
+    def test_unknown_product_returns_none(self):
+        with patch(
+            "cdsodatacli.s3_path.requests.get", return_value=_odata_response([])
+        ):
+            assert query_s3_path_odata(SAFE_0221) is None
+
+    def test_request_error_returns_none(self):
+        with patch(
+            "cdsodatacli.s3_path.requests.get",
+            side_effect=requests.ConnectionError("down"),
+        ):
+            assert query_s3_path_odata(SAFE_0221) is None
